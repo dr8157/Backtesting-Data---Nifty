@@ -39,6 +39,9 @@ def api(path, params, retries=5):
             return body["payload"]
         except urllib.error.HTTPError as e:
             msg = e.read().decode()[:200]
+            if e.code == 401:
+                sys.exit("401 Unauthorized: token expired or pasted wrongly. Keys reset daily at 6 AM - "
+                         "generate/approve a fresh one in the Groww API key dashboard and re-export GROWW_TOKEN. " + msg)
             if e.code == 403:
                 sys.exit("403 Forbidden: this machine's IP is not the whitelisted one (or token expired). " + msg)
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
