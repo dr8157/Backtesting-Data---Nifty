@@ -264,6 +264,37 @@ def main():
                     f"{100*sum(t1[c]['hit_old'])/max(1,len(t1[c]['hit_old'])):.0f}%"] for c in CHECKPOINTS]),
          ""]
 
+    # ---------- verdict (kill rules), shown first
+    def verdict(v):
+        why, ok = [], True
+        for c in (15, 20, 25):
+            sx = stats(res.get((v, c, "OLD", a.slip), []))
+            if not sx or sx[1] <= 0 or sx[4] < 2:
+                ok = False; why.append(f"15:{c:02d} fails mean>0/t>=2")
+        sx = stats(res.get((v, 20, "OLD", a.slip), []))
+        sy = stats(res.get((v, 20, "NEW", a.slip), []))
+        if not ok and sy and sy[1] > 0 and sy[4] >= 2:
+            why.append("edge only in hypothetical avg-settle -> market reprices")
+        xs = res.get((v, 20, "OLD", a.slip), [])
+        wins = [x for x in xs if x > 0]
+        if v in (VARIANTS[0], VARIANTS[2], VARIANTS[3]) and wins and xs:
+            aw = sum(wins) / len(wins)
+            if min(xs) < -20 * aw:
+                ok = False; why.append(f"tail fail: worst {min(xs):.0f} pts < -20x avg win {aw:.1f}")
+        return ok, "; ".join(why) or "passes all kill rules (still only a proxy)"
+    ranked = sorted(VARIANTS, key=lambda v: -(stats(res.get((v, 20, "OLD", a.slip), [])) or (0, -9e9))[1])
+    vrows, any_ok = [], False
+    for v in ranked:
+        ok, why = verdict(v); any_ok |= ok
+        sx = stats(res.get((v, 20, "OLD", a.slip), []))
+        vrows.append([v, "PASS" if ok else "KILL", f"{sx[1]*LOT:+.0f}" if sx else "n/a", why])
+    L[2:2] = ["## VERDICT (real settlement, kill rules from the spec)",
+              ("At least one variant survives the kill rules; treat as a hypothesis only."
+               if any_ok else "NO EDGE after costs: every variant is killed."),
+              md_table(["variant (ranked by avg net Rs/lot @15:20, real settle)", "result", "Rs/lot", "reason"], vrows),
+              "Caveat: the averaging rule starts 7 Dec 2026 and has no history. Everything above is a proxy; "
+              "the real test is the first expiries after 7 Dec.\n"]
+
     def table(regime, slip, only=None):
         rows = []
         for v in VARIANTS:
