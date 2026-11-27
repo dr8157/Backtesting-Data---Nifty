@@ -50,7 +50,11 @@ def main():
     expiries = []
     for y, m in fg.month_iter(d0, end_ext):
         expiries += fg.api("expiries", {"exchange": X, "underlying_symbol": U, "year": y, "month": m}).get("expiries", [])
-    expiries = sorted({dt.date.fromisoformat(e) for e in expiries})
+    expiries = {dt.date.fromisoformat(e) for e in expiries}
+    prev = f"{a.out}/{U}_expiries.csv"
+    if os.path.exists(prev):  # merge with earlier runs so different date ranges accumulate
+        expiries |= {dt.date.fromisoformat(r["expiry"]) for r in csv.DictReader(open(prev))}
+    expiries = sorted(expiries)
     os.makedirs(f"{a.out}/{U}_1m", exist_ok=True)
     with open(f"{a.out}/{U}_expiries.csv", "w", newline="") as f:
         w = csv.writer(f); w.writerow(["expiry", "weekday"])
