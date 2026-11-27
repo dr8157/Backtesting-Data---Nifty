@@ -91,7 +91,9 @@ def main():
                     ch = chain(exp)
                     for t in ("CE", "PE"):
                         for k in a.offsets:
-                            sym = ch.get((atm + k * a.strike_step, t))
+                            strike = atm + k * a.strike_step
+                            # the contracts endpoint omits some listed strikes; the constructed symbol still returns candles
+                            sym = ch.get((strike, t)) or f"{X}-{U}-{exp.strftime('%d%b%y')}-{strike}-{t}"
                             leg = f"{t}{k:+d}" if k else f"{t}0"
                             if not sym:
                                 print(ds, "missing contract", atm + k * a.strike_step, t); continue
