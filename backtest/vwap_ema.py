@@ -95,7 +95,10 @@ def run(bars, side, mode, rr, p):
     """Return list of trade dicts for one side ('short'|'long') and exit mode."""
     sgn = -1 if side == "short" else 1  # price direction that wins
     trades = []
-    for day, d in bars.groupby("day", sort=True):
+    keys = ["day", "leg"] if "leg" in bars.columns else ["day"]
+    for key, d in bars.groupby(keys, sort=True):
+        day = key[0] if isinstance(key, tuple) else key
+        leg = key[1] if isinstance(key, tuple) and len(key) > 1 else "FUT"
         idx = d.index
         O, H, L, C = d["open"].values, d["high"].values, d["low"].values, d["close"].values
         V, E, A = d["vwap"].values, d["ema"].values, d["atr"].values
@@ -129,7 +132,8 @@ def run(bars, side, mode, rr, p):
                 if (sgn == -1 and H[j] >= stop) or (sgn == 1 and L[j] <= stop):
                     # a gap through the stop fills at the open, not at the stop
                     exit_px = max(stop, O[j]) if sgn == -1 else min(stop, O[j])
-                    exit_px += p.stop_slip_bps * entry / 1e4 * (1 if sgn == -1 else -1)  # stop-market slippage, against us
+                    slip = p.stop_slip_bps * entry / 1e4 + getattr(p, "stop_slip_pts", 0.0)  # stop-market slippage, against us
+                    exit_px += slip * (1 if sgn == -1 else -1)
                     exit_i, why = j, "stop"
                     break
                 if target is not None and ((sgn == -1 and L[j] <= target) or (sgn == 1 and H[j] >= target)):
@@ -153,8 +157,8 @@ def run(bars, side, mode, rr, p):
             if exit_px is None:
                 exit_px, exit_i, why = C[n - 1], n - 1, "eod"
             pnl = (entry - exit_px) if sgn == -1 else (exit_px - entry)
-            cost = entry * p.cost_bps / 1e4
-            trades.append(dict(day=day, side=side, mode=mode, entry_ts=idx[e], exit_ts=idx[exit_i],
+            cost = entry * p.cost_bps / 1e4 + getattr(p, "cost_pts", 0.0)
+            trades.append(dict(day=day, leg=leg, side=side, mode=mode, entry_ts=idx[e], exit_ts=idx[exit_i],
                                entry=entry, exit=exit_px, R=R, pnl_pts=pnl - cost, gross_pts=pnl,
                                r=(pnl - cost) / R, why=why))
             ntr += 1

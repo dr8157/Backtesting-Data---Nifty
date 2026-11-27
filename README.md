@@ -9,3 +9,9 @@
 
 Engine validated on synthetic zero-edge random walks (no look-ahead; expectancy ~0 for 1:1 fixed exits).
 Real-data results have NOT been produced yet - no market data was available to the build environment.
+
+## VWAP + EMA on ATM option premium - `backtest/vwap_ema_options.py` (preferred route)
+1. `python3 fetch/fetch_options.py --underlying SENSEX --exchange BSE --smoke` (prints option contract naming; check it), then without `--smoke`
+   for 2026-01-01..2026-10-31. Per day it takes the nearest weekly expiry and the ATM strike (from the 09:15 index open) and saves the CE and PE 1-min candles.
+   Nifty later: `--underlying NIFTY --exchange NSE --strike-step 50`.
+2. `python3 backtest/vwap_ema_options.py --underlying SENSEX --lot 20` -> `results/SENSEX_options_vwap_ema.md`.
