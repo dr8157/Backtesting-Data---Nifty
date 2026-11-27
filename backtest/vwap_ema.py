@@ -123,6 +123,7 @@ def run(bars, side, mode, rr, p):
             e = i + 1
             entry = O[e]
             R = float(np.clip(abs(line - entry), 0.5 * A[i], 2.0 * A[i]))
+            R *= getattr(p, "stop_mult", 1.0)
             stop = entry - sgn * R
             target = entry + sgn * rr * R if mode == "fixed" else None
             best = entry
@@ -160,7 +161,11 @@ def run(bars, side, mode, rr, p):
             cost = entry * p.cost_bps / 1e4 + getattr(p, "cost_pts", 0.0)
             trades.append(dict(day=day, leg=leg, side=side, mode=mode, entry_ts=idx[e], exit_ts=idx[exit_i],
                                entry=entry, exit=exit_px, R=R, pnl_pts=pnl - cost, gross_pts=pnl,
-                               r=(pnl - cost) / R, why=why))
+                               r=(pnl - cost) / R, why=why,
+                               # entry-time features for filter research (all known at the signal bar close)
+                               vwap_slope=(V[i] - V[max(i - 2, 0)]) / A[i], dist_vwap=(V[i] - C[i]) * (1 if sgn == -1 else -1) / A[i],
+                               dist_ema=(E[i] - C[i]) * (1 if sgn == -1 else -1) / A[i], atr_pct=A[i] / C[i] * 100,
+                               hhmm=hhmm(idx[e]), bar_no=i))
             ntr += 1
             i = exit_i  # a new entry needs a fresh state transition after the exit bar
     return trades
@@ -214,6 +219,7 @@ def main():
     ap.add_argument("--rr", type=float, default=1.0)
     ap.add_argument("--cost-bps", type=float, default=1.0, help="round-trip cost+slippage, bps of price")
     ap.add_argument("--stop-slip-bps", type=float, default=0.5, help="extra adverse slippage on stop exits, bps of price")
+    ap.add_argument("--stop-mult", type=float, default=1.0, help="stop = stop_mult x R")
     ap.add_argument("--lot", type=int, default=20, help="contract multiplier for Rs P&L (CHECK the current lot size)")
     ap.add_argument("--first-entry", type=int, default=930)
     ap.add_argument("--last-entry", type=int, default=1445)
