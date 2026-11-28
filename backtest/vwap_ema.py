@@ -109,14 +109,21 @@ def run(bars, side, mode, rr, p):
             if t < p.first_entry or t > p.last_entry or ntr >= p.max_trades or np.isnan(A[i]):
                 i += 1
                 continue
+            rule = getattr(p, "entry_rule", "both")
             if side == "short":
                 state = C[i] < V[i] and C[i] < E[i]
                 pstate = i > 0 and C[i - 1] < V[i - 1] and C[i - 1] < E[i - 1]
                 line = max(V[i], E[i])
+                if rule != "both":  # candle closes THROUGH vwap (from above), optionally also below the EMA
+                    state = i > 0 and C[i] < V[i] and C[i - 1] >= V[i - 1] and (rule == "vwap_cross" or C[i] < E[i])
+                    pstate = False
             else:
                 state = C[i] > V[i] and C[i] > E[i]
                 pstate = i > 0 and C[i - 1] > V[i - 1] and C[i - 1] > E[i - 1]
                 line = min(V[i], E[i])
+                if rule != "both":
+                    state = i > 0 and C[i] > V[i] and C[i - 1] <= V[i - 1] and (rule == "vwap_cross" or C[i] > E[i])
+                    pstate = False
             if not state or pstate:
                 i += 1
                 continue
@@ -151,7 +158,10 @@ def run(bars, side, mode, rr, p):
                         new = best + R if sgn == -1 else best - R
                         stop = min(stop, new) if sgn == -1 else max(stop, new)
                 if mode == "signal" and j + 1 < n:
-                    sig = (C[j] > V[j] and C[j] > E[j]) if sgn == -1 else (C[j] < V[j] and C[j] < E[j])
+                    if getattr(p, "exit_rule", "both") == "ema":  # candle closes through the EMA, against the trade
+                        sig = (C[j] > E[j]) if sgn == -1 else (C[j] < E[j])
+                    else:
+                        sig = (C[j] > V[j] and C[j] > E[j]) if sgn == -1 else (C[j] < V[j] and C[j] < E[j])
                     if sig:
                         exit_px, exit_i, why = O[j + 1], j + 1, "signal"
                         break
@@ -220,6 +230,8 @@ def main():
     ap.add_argument("--cost-bps", type=float, default=1.0, help="round-trip cost+slippage, bps of price")
     ap.add_argument("--stop-slip-bps", type=float, default=0.5, help="extra adverse slippage on stop exits, bps of price")
     ap.add_argument("--stop-mult", type=float, default=1.0, help="stop = stop_mult x R")
+    ap.add_argument("--entry-rule", default="both", choices=["both", "vwap_cross", "vwap_cross_ema"])
+    ap.add_argument("--exit-rule", default="both", choices=["both", "ema"])
     ap.add_argument("--lot", type=int, default=20, help="contract multiplier for Rs P&L (CHECK the current lot size)")
     ap.add_argument("--first-entry", type=int, default=930)
     ap.add_argument("--last-entry", type=int, default=1445)

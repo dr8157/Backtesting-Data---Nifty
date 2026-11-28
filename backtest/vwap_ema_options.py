@@ -53,6 +53,8 @@ def main():
     ap.add_argument("--stop-slip-bps", type=float, default=0.0)
     ap.add_argument("--stop-slip-pts", type=float, default=1.0)
     ap.add_argument("--stop-mult", type=float, default=1.0)
+    ap.add_argument("--entry-rule", default="both", choices=["both", "vwap_cross", "vwap_cross_ema"])
+    ap.add_argument("--exit-rule", default="both", choices=["both", "ema"])
     ap.add_argument("--lot", type=int, default=20, help="lot size for Rs P&L (CHECK current)")
     ap.add_argument("--first-entry", type=int, default=945)
     ap.add_argument("--last-entry", type=int, default=1445)
