@@ -106,7 +106,8 @@ def main(T=5, n=20, k=2.0, window=1):
 
 if __name__ == "__main__":
     T = int(sys.argv[1]) if len(sys.argv) > 1 else 5; n = int(sys.argv[2]) if len(sys.argv) > 2 else 20
-    t, a = main(T, n)
+    K = float(sys.argv[3]) if len(sys.argv) > 3 else 2.0; TAG = sys.argv[4] if len(sys.argv) > 4 else ""
+    t, a = main(T, n, K)
     expd = {}
     for u in t.u.unique():
         e = pd.read_csv(f"data/opt/{u}_expiries.csv")["expiry"].map(pd.Timestamp).sort_values().tolist()
@@ -115,4 +116,4 @@ if __name__ == "__main__":
     for df in (t, a):
         df["dte"] = [("n/a" if pd.isna(expd[u].get(d)) else ("0" if expd[u][d] == 0 else "1" if expd[u][d] == 1 else "2+")) for u, d in zip(df.u, df.day)]
         df["yr"] = df.day.dt.year
-    t.to_pickle("results/_bb_trades.pkl"); a.to_pickle("results/_bb_alerts.pkl"); print("trades", len(t), "alerts", len(a))
+    t.to_pickle(f"results/_bb_trades{TAG}.pkl"); a.to_pickle(f"results/_bb_alerts{TAG}.pkl"); print("trades", len(t), "alerts", len(a))
