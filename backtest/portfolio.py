@@ -135,9 +135,13 @@ def s1_candidates(lots=4, slip=1.0):
 def s4_candidates(lots=4, slip=1.0):
     out = []
     for u in ("NIFTY", "SENSEX"):
-        days, dtes = os_.load_days(u); qty = lots * LOT[u]
-        for d, opt, df in days:
+        _, dtes = os_.load_days(u); qty = lots * LOT[u]
+        for f in sorted(glob.glob(f"data/opt/{u}_1m/*_CE0.csv") + glob.glob(f"data/opt/{u}_1m/*_PE0.csv")):   # S4 is ATM only
+            d = pd.Timestamp(os.path.basename(f)[:10]); opt = os.path.basename(f)[11:13]
             if dtes.get(d) != 0 or not (D0 <= d <= D1): continue
+            df = pd.read_csv(f)
+            if len(df) < 300: continue
+            df["ts"] = pd.to_datetime(df["ts"]); df = df.set_index("ts").sort_index()
             for tr in ops.day_trades(df, 15):
                 if tr["stop"] != "tc_close" or tr["exit"] != "eod": continue
                 X = tr["exit_px"] - (ops.SLIP_PTS if tr["why"] == "stop" else 0)
@@ -186,13 +190,32 @@ def metrics(tr, label, start, end):
 if __name__ == "__main__":
     c = {"S1": s1_candidates(), "S2": straddles("NIFTY", "15:20", "S2") + straddles("SENSEX", "15:20", "S2"), "S3": straddles("NIFTY", "13:00", "S3"),
          "S4": s4_candidates(), "S5": s5_candidates()}
-    print({k: len(v) for k, v in c.items()})
+    print("candidates:", {k: len(v) for k, v in c.items()})
     allc = [x for v in c.values() for x in v]; port, blocked = select(allc)
     port.to_csv("results/portfolio_trades.csv", index=False); pd.DataFrame(allc).to_csv("results/portfolio_candidates.csv", index=False)
-    stand = {k: select(v)[0] for k, v in c.items()}; stand["PORTFOLIO"] = port
+    P = [("2025 Jan-Oct", "2025-01-01", "2025-10-31"), ("2026 Jan-Oct", "2026-01-01", "2026-10-31")]
+    pd.set_option("display.width", 250); pd.set_option("display.max_columns", 30); pd.set_option("display.max_rows", 200)
     rows = []
-    for name, tr in stand.items():
-        for lab, a, b in (("2025 Jan-Oct", "2025-01-01", "2025-10-31"), ("2026 Jan-Oct", "2026-01-01", "2026-10-31")):
-            rows.append(dict(book=name, **metrics(tr, lab, pd.Timestamp(a), pd.Timestamp(b))))
-    pd.set_option("display.width", 250); pd.set_option("display.max_columns", 30)
-    print(pd.DataFrame(rows).to_string(index=False)); print("blocked by the single money slot:", blocked)
+    for name, tr in {**{k: select(v)[0] for k, v in c.items()}, "PORTFOLIO": port}.items():
+        for lab, a, b in P: rows.append(dict(book=name, **metrics(tr, lab, pd.Timestamp(a), pd.Timestamp(b))))
+    print("\n=== STANDALONE vs PORTFOLIO (one money slot)"); print(pd.DataFrame(rows).to_string(index=False))
+    print("\n=== inside the portfolio: what each strategy actually traded (taken) vs candidates")
+    for lab, a, b in P:
+        t = port[(port.day >= a) & (port.day <= b)]; cc = pd.DataFrame(allc); cc = cc[(cc.day >= a) & (cc.day <= b)]
+        r = []
+        for k in ("S1", "S2", "S3", "S4", "S5"):
+            x = t[t.strategy == k]; r.append(dict(strategy=k, candidates=int((cc.strategy == k).sum()), taken=len(x), win=f"{(x.pnl>0).mean()*100:.0f}%" if len(x) else "-", profit=round(x.pnl.sum()), share_of_profit=f"{x.pnl.sum()/t.pnl.sum()*100:.0f}%"))
+        print(lab); print(pd.DataFrame(r).to_string(index=False))
+    print("\n=== leave-one-out: portfolio return without each strategy")
+    rows = []
+    for k in c:
+        tr = select([x for x in allc if x["strategy"] != k])[0]
+        for lab, a, b in P: rows.append(dict(without=k, **{kk: v for kk, v in metrics(tr, lab, pd.Timestamp(a), pd.Timestamp(b)).items() if kk in ("period", "trades", "profit", "ret", "maxdd", "pf")}))
+    print(pd.DataFrame(rows).to_string(index=False))
+    print("\n=== monthly portfolio P&L (Rs) and return")
+    m = port.assign(ym=port.day.dt.strftime("%Y-%m")).groupby("ym").pnl.sum(); print(pd.DataFrame({"pnl": m.round(), "ret": (m / CAP * 100).round(2)}).T.to_string())
+    print("\n=== S2 in its documented regime only (Aug-Oct 2026) standalone:", {k: v for k, v in metrics(select(c["S2"])[0], "Aug-Oct 2026", pd.Timestamp("2026-08-01"), pd.Timestamp("2026-10-31")).items() if k in ("trades", "win", "profit", "ret", "pf")})
+    for lab, a, b in P:
+        t = port[(port.day >= a) & (port.day <= b)]; hold = ((t.exit_ts - t.entry_ts).dt.total_seconds() / 60).sum(); days = t.day.nunique()
+        print(f"{lab}: trades on {days} distinct days; average holding {hold/len(t):.0f} min; total time in market {hold/60:.0f} h; max trades in one day {t.groupby('day').size().max()}")
+    print("blocked by the single money slot:", blocked)
