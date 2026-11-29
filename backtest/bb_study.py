@@ -91,6 +91,7 @@ def day_leg(df, T, n, k, window, max_trades=2):
             S = max(S, E * 1.02)
             for ex in EXITS:
                 s = sim((O, Hh, Ll, C), bar_close_ix, lo_band, E, S, ex, ej)
+                s["exit_ts"] = mts[s["jx"]]
                 out.append(dict(stop=st, exit=ex, **base, **s))
         # free the leg after the 'alert_high/eod' style exit for sequencing
         s0 = sim((O, Hh, Ll, C), bar_close_ix, lo_band, E, max(r.high, E * 1.02), "rr2", ej); free_from = s0["jx"] + 1; trades += 1
