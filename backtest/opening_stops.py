@@ -25,17 +25,17 @@ EXITS = ["rr1", "rr1.5", "rr2", "rr3", "trail", "eod"]
 
 def run_exit(bars, E, S, ex):
     O, Hh, Ll, C = bars.open.values, bars.high.values, bars.low.values, bars.close.values
-    R = S - E; stop, best = S, E; px, why = None, "eod"
+    R = S - E; stop, best = S, E; px, why, jx = None, "eod", len(C) - 1
     tgt = E - float(ex[2:]) * R if ex.startswith("rr") else None
     for j in range(len(bars)):
         if Hh[j] >= stop:
-            px = (max(stop, O[j]) if j > 0 else stop) + SLIP_PTS; why = "stop"; break
-        if j > 0 and tgt is not None and Ll[j] <= tgt: px, why = tgt, "target"; break
+            px = (max(stop, O[j]) if j > 0 else stop) + SLIP_PTS; why = "stop"; jx = j; break
+        if j > 0 and tgt is not None and Ll[j] <= tgt: px, why, jx = tgt, "target", j; break
         best = min(best, Ll[j])
         if ex == "trail" and E - best >= R: stop = min(stop, best + R)
     if px is None: px = C[-1]
     gross = E - px; cost = E * COST_BPS / 1e4 + COST_PTS
-    return dict(R=R, pnl=gross - cost, r=(gross - cost) / R, pct=(gross - cost) / E * 100, why=why)
+    return dict(R=R, pnl=gross - cost, r=(gross - cost) / R, pct=(gross - cost) / E * 100, why=why, exit_px=px, exit_ts=bars.index[jx])
 
 
 def day_trades(df, T):
