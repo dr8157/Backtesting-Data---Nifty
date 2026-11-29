@@ -20,6 +20,7 @@ import vwap_ema as ve
 COST_BPS, COST_PTS, SLIP, EOD = 10.0, 1.0, 1.0, 1514   # last minute stamp hhmm
 STOPS = ["alert_high", "rng0.5", "rng1.5", "rng2.0", "pct20", "pct30", "mid"]
 EXITS = ["rr1", "rr2", "trail", "eod", "back_inside"]
+CAND = False   # when True: only alerts with band width > 40% and candle size > 15% of price (the candidate found earlier)
 
 
 def bars_and_bands(df, T, n, k):
@@ -41,10 +42,14 @@ def sim(bars_m, bar_close_ix, lo_band, E, S, ex, entry_j):
         if j > entry_j and tgt is not None and Ll[j] <= tgt: px, why, jx = tgt, "target", j; break
         best = min(best, Ll[j])
         if ex == "trail" and E - best >= R: stop = min(stop, best + R)
+        if ex == "trailH" and E - best >= R: stop = min(stop, best + 0.5 * R)          # tighter: 0.5R behind after +1R
+        if ex == "ladder" and E - best >= R:                                           # stepped: BE at 1R, +1R locked at 2R, +2R at 3R ...
+            m = int((E - best) / R); stop = min(stop, E - (m - 1) * R)
         if ex == "back_inside" and bar_close_ix[j] >= 0 and C[j] >= lo_band[bar_close_ix[j]]: px, why, jx = C[j] + 0.0, "inside", j; break
     if px is None: px = C[-1]
     gross = E - px; cost = E * COST_BPS / 1e4 + COST_PTS
-    return dict(R=R, pnl=gross - cost, r=(gross - cost) / R, pct=(gross - cost) / E * 100, why=why, jx=jx)
+    mfe_r = max(0.0, (E - float(np.min(Ll[entry_j:jx + 1]))) / R)
+    return dict(R=R, pnl=gross - cost, r=(gross - cost) / R, pct=(gross - cost) / E * 100, why=why, jx=jx, mfe_r=mfe_r, exit_px=px, exit_frac=px / E)
 
 
 def day_leg(df, T, n, k, window, max_trades=2):
@@ -66,6 +71,7 @@ def day_leg(df, T, n, k, window, max_trades=2):
     for i in range(n - 1, len(b) - 1):
         r = b.iloc[i]
         if not (r.close < r.open and r.high < r.lo): continue
+        if CAND and not (r.bw > 40 and (r.high - r.low) / r.close * 100 > 15): continue
         hh = (b.index[i].hour * 100 + b.index[i].minute)
         alerts.append(dict(ts=b.index[i], bw=r.bw, size_pct=(r.high - r.low) / r.close * 100, size_rel=(r.high - r.low) / (r.up - r.lo) if r.up > r.lo else np.nan))
         if trades >= max_trades: continue
