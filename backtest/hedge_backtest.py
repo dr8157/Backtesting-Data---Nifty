@@ -42,9 +42,6 @@ def skip(g):
             if r.entry_ts >= free: keep.append(i); free = r.exit_ts
     return g.loc[keep]
 print("\n=== PER LOT (1 lot per trade), every signal. Hedge P&L is included in 'hedged'")
-rows = []
-for (u, yr, bk), g in list(d.groupby(["u", "yr", "bucket"])) + list(d.groupby(["u", "yr"]).apply(lambda x: x).groupby(["u", "yr"])):
-    pass
 def line(g):
     return dict(n=len(g), win_unh=f"{(g.pnl>0).mean()*100:.0f}%", win_hed=f"{(g.hedged_pnl>0).mean()*100:.0f}%", unhedged=round(g.rs_u.sum()), hedge_pnl=round(g.rs_hedge.sum()), hedged=round(g.rs_h.sum()),
                 worst_unh=round(g.rs_u.min()), worst_hed=round(g.rs_h.min()), avg_hedge_px=round(g.hedge_buy.mean(), 1))
