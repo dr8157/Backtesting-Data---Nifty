@@ -94,7 +94,7 @@ def run(df, b, tf, kind, side, stop_kind="base", max_bars=24):
                     if e is not None and q > 0: stp = max(stp, e[0]) if side == "long" else min(stp, e[1])
                 if px is None: px, jx = sc[-1], len(sc) - 1
             gross = (px - entry) * sg; cost = COST * entry
-            res[ex] = dict(r=(gross - cost) / R, pts=gross - cost, jx=j0 + jx)
+            res[ex] = dict(r=(gross - cost) / R, pts=gross - cost, jx=j0 + jx, exit_ts=pd.Timestamp(T[j0 + jx]), exit_px=px)
         base = dict(entry_ts=pd.Timestamp(T[j0]), year=pd.Timestamp(T[j0]).year, entry=entry, R=R, R_pct=R / entry * 100, c4_range_x=((c4.high - c4.low) / max(1e-9, np.mean(b.high.iloc[i - 2:i + 1].values - b.low.iloc[i - 2:i + 1].values))))
         for ex, v in res.items():
             if j0 <= busy[ex]: continue                      # one open trade per series (per exit style) at a time
