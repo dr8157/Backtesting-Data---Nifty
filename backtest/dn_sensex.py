@@ -47,10 +47,12 @@ class Leg:
     def __init__(s, side, k, px, t, ref=None): s.side, s.k, s.sell, s.t0, s.ref = side, k, px, t, (px if ref is None else ref)
 
 
-def sim(day, ch, var):
+def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None):
+    lots = (lots or 1) * LOT
     kind, trig, cap = var["kind"], var["trig"], var.get("cap", 99)
-    times = [t for t in IDX if T0 <= t.strftime("%H:%M") <= T1]
-    t0 = times[0]; legs = {}
+    times = [t for t in IDX if t_start <= t.strftime("%H:%M") <= T1]
+    if len(times) < 5: return None
+    t0 = times[0]; capped = None; legs = {}
     for side in ("CE", "PE"):
         p = pick_band(ch, side, t0)
         if p is None: return None
@@ -88,11 +90,22 @@ def sim(day, ch, var):
                 legs[side] = Leg(side, pc[0], pc[1], t); legs[other] = Leg(other, pp[0], pp[1], t); continue
             if p is None: legs[side] = None; continue
             legs[side] = Leg(side, p[0], p[1], t)
+        if cap_rs is not None:
+            m = sum((a - b - 2.0) * lots for a, b in closed)
+            for sd, lg in legs.items():
+                if lg is not None:
+                    px = ch[sd][lg.k].close.loc[:t].dropna()
+                    if len(px): m += (lg.sell - px.iloc[-1] - 2.0) * lots
+            if m <= -cap_rs:
+                for sd, lg in list(legs.items()):
+                    if lg is not None:
+                        px = ch[sd][lg.k].close.loc[:t].dropna(); closed.append((lg.sell, px.iloc[-1])); legs[sd] = None
+                capped = t.strftime("%H:%M"); break
     for side, lg in legs.items():
         if lg is None: continue
         w = ch[side][lg.k].close.loc[:IDX[0].__class__(15, 0)].dropna(); closed.append((lg.sell, w.iloc[-1]))
-    pnl = sum(pf.short_pnl(s, b, LOT, day, 1.0) for s, b in closed); gross = sum((s - b) * LOT for s, b in closed)
-    return pnl, nadj, len(closed), gross
+    pnl = sum(pf.short_pnl(s, b, lots, day, 1.0) for s, b in closed); gross = sum((s - b) * lots for s, b in closed)
+    return pnl, nadj, len(closed), gross, capped
 
 
 VARIANTS = {
@@ -120,4 +133,4 @@ if __name__ == "__main__":
         for name, v in VARIANTS.items():
             o = sim(r.day, ch, v)
             if o: rows.append((U, r.day, r.dte, name, *o))
-    d = pd.DataFrame(rows, columns=["u", "day", "dte", "var", "pnl", "nadj", "nlegs", "gross"]); d.to_pickle(f"results/_dn_{U}.pkl"); print(len(d))
+    d = pd.DataFrame(rows, columns=["u", "day", "dte", "var", "pnl", "nadj", "nlegs", "gross", "capped"]); d.to_pickle(f"results/_dn_{U}.pkl"); print(len(d))
