@@ -23,7 +23,7 @@ TOKEN = os.environ.get("GROWW_TOKEN", "")
 PAUSE = 0.6  # seconds between calls, stay polite on rate limits
 
 
-def api(path, params, retries=5):
+def api(path, params, retries=12):
     url = f"{BASE}/{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={
         "Accept": "application/json",
@@ -45,7 +45,7 @@ def api(path, params, retries=5):
             if e.code == 403:
                 sys.exit("403 Forbidden: this machine's IP is not the whitelisted one (or token expired). " + msg)
             if e.code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-                time.sleep(2 ** attempt * 2); continue
+                time.sleep(min(30, 2 ** attempt * 2)); continue
             raise RuntimeError(f"HTTP {e.code} on {path}: {msg}")
         except (urllib.error.URLError, TimeoutError):
             if attempt == retries - 1: raise
