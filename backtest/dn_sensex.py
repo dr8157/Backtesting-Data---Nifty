@@ -9,7 +9,7 @@ import glob, os, sys
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portfolio as pf
-U = sys.argv[1] if len(sys.argv) > 1 else "SENSEX"; LOT = pf.LOT[U]; LO, HI = 45.0, 50.0; T0, T1 = "10:00", "15:00"
+U = os.environ.get("DN_U") or (sys.argv[1] if len(sys.argv) > 1 else "SENSEX"); LOT = pf.LOT[U]; LO, HI = 45.0, 50.0; T0, T1 = "10:00", "15:00"
 IDX = pd.date_range("2000-01-01 09:15", "2000-01-01 15:29", freq="min").time
 
 
