@@ -9,6 +9,7 @@ import glob, os, sys
 import numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portfolio as pf
+HS = float(os.environ.get("DN_HEDGE_SLIP", 0.25))  # slippage per side on the cheap far-OTM hedge legs (points)
 U = os.environ.get("DN_U") or (sys.argv[1] if len(sys.argv) > 1 else "SENSEX"); LOT = pf.LOT[U]; LO, HI = 45.0, 50.0; T0, T1 = "10:00", "15:00"
 IDX = pd.date_range("2000-01-01 09:15", "2000-01-01 15:29", freq="min").time
 
@@ -71,7 +72,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until
     def hval(t):
         m = 0.0
         for sd, k, b in hedges:
-            px = ch[sd][k].close.loc[:t].dropna(); m += ((px.iloc[-1] if len(px) else b) - b - 2.0) * lots
+            px = ch[sd][k].close.loc[:t].dropna(); m += ((px.iloc[-1] if len(px) else b) - b - 2 * HS) * lots
         return m
     hexit = IDX[0].__class__(15, 0)
     for t in times[1:]:
@@ -124,7 +125,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until
     pnl = sum(pf.short_pnl(s, b, lots, day, 1.0) for s, b in closed); gross = sum((s - b) * lots for s, b in closed)
     for sd, k, b in hedges:
         px = ch[sd][k].close.loc[:hexit].dropna(); xp = px.iloc[-1] if len(px) else b
-        pnl += (xp - 1.0 - (b + 1.0)) * lots - pf.charges(max(xp - 1.0, 0.0), b + 1.0, lots, day); gross += (xp - b) * lots
+        pnl += (xp - HS - (b + HS)) * lots - pf.charges(max(xp - HS, 0.0), b + HS, lots, day); gross += (xp - b) * lots
     return pnl, nadj, len(closed), gross, capped
 
 
