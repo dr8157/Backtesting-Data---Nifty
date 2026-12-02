@@ -34,12 +34,12 @@ def pick(ch, side, t, target):
     return None if best is None else (best[1], best[2])
 
 
-def pick_band(ch, side, t):
+def pick_band(ch, side, t, target=47.5):
     c = []
     for k, df in ch[side].items():
         w = df.close.loc[:t].tail(3).dropna()
-        if len(w): c.append((abs(w.iloc[-1] - 47.5), k, w.iloc[-1]))
-    c = [x for x in c if 35 <= x[2] <= 60]
+        if len(w): c.append((abs(w.iloc[-1] - target), k, w.iloc[-1]))
+    c = [x for x in c if 0.74 * target <= x[2] <= 1.26 * target]
     return None if not c else min(c)[1:]
 
 
@@ -47,16 +47,16 @@ class Leg:
     def __init__(s, side, k, px, t, ref=None): s.side, s.k, s.sell, s.t0, s.ref = side, k, px, t, (px if ref is None else ref)
 
 
-def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None):
+def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until=None):
     lots = (lots or 1) * LOT
     kind, trig, cap = var["kind"], var["trig"], var.get("cap", 99)
     times = [t for t in IDX if t_start <= t.strftime("%H:%M") <= T1]
     if len(times) < 5: return None
     t0 = times[0]; capped = None; legs = {}
     for side in ("CE", "PE"):
-        p = pick_band(ch, side, t0)
+        p = pick_band(ch, side, t0, target)
         if p is None: return None
-        legs[side] = Leg(side, p[0], p[1], t0, ref=45.0)
+        legs[side] = Leg(side, p[0], p[1], t0, ref=target * 45.0 / 47.5)
     closed = []; nadj = 0; pnl_extra = 0.0   # closed: (sell, buy)
     for t in times[1:]:
         tt = t.strftime("%H:%M")
@@ -69,6 +69,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None):
             if np.isnan(row.high): continue
             lim = trig * lg.ref
             if row.high < lim: continue
+            if adj_until and tt >= adj_until and kind in ("match", "fresh", "pull", "recenter"): continue
             buy = max(lim, row.open) if not np.isnan(row.open) else lim
             if nadj >= cap and kind != "stop": continue
             closed.append((lg.sell, buy)); other = "PE" if side == "CE" else "CE"; nadj += 1
@@ -77,7 +78,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None):
                 ol = legs[other]; ob = ch[other][ol.k].close.loc[:t].dropna().iloc[-1]; closed.append((ol.sell, ob)); legs[side] = legs[other] = None; break
             if kind == "match":                      # tested leg -> strike priced like the other (decayed) leg
                 tgt = ch[other][legs[other].k].close.loc[:t].dropna().iloc[-1]; p = pick(ch, side, t, tgt)
-            elif kind == "fresh": p = pick_band(ch, side, t)
+            elif kind == "fresh": p = pick_band(ch, side, t, target)
             elif kind == "pull":                     # keep tested leg; roll the cheap leg up to the tested leg's price
                 tgt = ch[side][lg.k].close.loc[:t].dropna().iloc[-1]; po = pick(ch, other, t, tgt)
                 if po is None: continue
@@ -85,7 +86,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None):
                 legs[other] = Leg(other, po[0], po[1], t); lg.ref = max(lg.ref, tgt); continue
             elif kind == "recenter":                 # close both, sell fresh 45-50 both
                 ob = ch[other][legs[other].k].close.loc[:t].dropna().iloc[-1]; closed.append((legs[other].sell, ob))
-                pc, pp = pick_band(ch, side, t), pick_band(ch, other, t)
+                pc, pp = pick_band(ch, side, t, target), pick_band(ch, other, t, target)
                 if pc is None or pp is None: legs[side] = None; legs[other] = None; break
                 legs[side] = Leg(side, pc[0], pc[1], t); legs[other] = Leg(other, pp[0], pp[1], t); continue
             if p is None: legs[side] = None; continue
