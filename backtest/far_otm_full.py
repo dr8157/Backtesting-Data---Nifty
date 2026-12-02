@@ -16,8 +16,6 @@ SP = "/tmp/claude-0/-home-user-Backtesting-Data---Nifty/1b39f6ce-ac96-54a8-b8e9-
 
 def selections():
     rows = []
-    for f in glob.glob("data/far/sel_*.csv"): rows += pd.read_csv(f).to_dict("records")
-    if rows: return pd.DataFrame(rows)
     meta = {u: {r["day"]: r for r in csv.DictReader(open(f"data/opt/{u}_meta.csv"))} for u in EX}      # fall back to the fetch logs while a fetch is still running
     for lf in glob.glob(f"{SP}/far_*.log"):
         u = os.path.basename(lf).split("_")[1]
@@ -28,7 +26,7 @@ def selections():
             for k, p in re.findall(r"\((\d+), ([\d.]+)\)", items):
                 rows.append(dict(u=u, day=ds, expiry=meta[u][ds]["expiry"], side=side, strike=int(k), atm=int(atm), p0920=float(p),
                                  symbol=f"{EX[u]}-{u}-{pd.Timestamp(meta[u][ds]['expiry']):%d%b%y}-{k}-{side}"))
-    return pd.DataFrame(rows)
+    return pd.DataFrame(rows).drop_duplicates(["u", "day", "side", "strike"])
 
 
 def build(sel, W=(15, 30, 60)):
