@@ -47,7 +47,7 @@ class Leg:
     def __init__(s, side, k, px, t, ref=None): s.side, s.k, s.sell, s.t0, s.ref = side, k, px, t, (px if ref is None else ref)
 
 
-def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until=None):
+def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until=None, hedge=None):
     lots = (lots or 1) * LOT
     kind, trig, cap = var["kind"], var["trig"], var.get("cap", 99)
     times = [t for t in IDX if t_start <= t.strftime("%H:%M") <= T1]
@@ -58,6 +58,22 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until
         if p is None: return None
         legs[side] = Leg(side, p[0], p[1], t0, ref=target * 45.0 / 47.5)
     closed = []; nadj = 0; pnl_extra = 0.0   # closed: (sell, buy)
+    hedges = []                                # long far-OTM protection: (side, strike, buy_px)
+    if hedge:
+        for side in ("CE", "PE"):
+            ks = legs[side].k; best = None
+            for k, df in ch[side].items():
+                if (k <= ks) if side == "CE" else (k >= ks): continue
+                w = df.close.loc[:t0].tail(3).dropna()
+                if len(w) and (best is None or abs(w.iloc[-1] - hedge) < best[0]): best = (abs(w.iloc[-1] - hedge), k, w.iloc[-1])
+            if best is None: return None
+            hedges.append((side, best[1], best[2]))
+    def hval(t):
+        m = 0.0
+        for sd, k, b in hedges:
+            px = ch[sd][k].close.loc[:t].dropna(); m += ((px.iloc[-1] if len(px) else b) - b - 2.0) * lots
+        return m
+    hexit = IDX[0].__class__(15, 0)
     for t in times[1:]:
         tt = t.strftime("%H:%M")
         if tt == T1: break
@@ -92,7 +108,7 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until
             if p is None: legs[side] = None; continue
             legs[side] = Leg(side, p[0], p[1], t)
         if cap_rs is not None:
-            m = sum((a - b - 2.0) * lots for a, b in closed)
+            m = sum((a - b - 2.0) * lots for a, b in closed) + hval(t)
             for sd, lg in legs.items():
                 if lg is not None:
                     px = ch[sd][lg.k].close.loc[:t].dropna()
@@ -101,11 +117,14 @@ def sim(day, ch, var, t_start=T0, cap_rs=None, lots=None, target=47.5, adj_until
                 for sd, lg in list(legs.items()):
                     if lg is not None:
                         px = ch[sd][lg.k].close.loc[:t].dropna(); closed.append((lg.sell, px.iloc[-1])); legs[sd] = None
-                capped = t.strftime("%H:%M"); break
+                capped = t.strftime("%H:%M"); hexit = t; break
     for side, lg in legs.items():
         if lg is None: continue
         w = ch[side][lg.k].close.loc[:IDX[0].__class__(15, 0)].dropna(); closed.append((lg.sell, w.iloc[-1]))
     pnl = sum(pf.short_pnl(s, b, lots, day, 1.0) for s, b in closed); gross = sum((s - b) * lots for s, b in closed)
+    for sd, k, b in hedges:
+        px = ch[sd][k].close.loc[:hexit].dropna(); xp = px.iloc[-1] if len(px) else b
+        pnl += (xp - 1.0 - (b + 1.0)) * lots - pf.charges(max(xp - 1.0, 0.0), b + 1.0, lots, day); gross += (xp - b) * lots
     return pnl, nadj, len(closed), gross, capped
 
 
