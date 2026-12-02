@@ -39,7 +39,7 @@ def pick_band(ch, side, t):
     for k, df in ch[side].items():
         w = df.close.loc[:t].tail(3).dropna()
         if len(w): c.append((abs(w.iloc[-1] - 47.5), k, w.iloc[-1]))
-    c = [x for x in c if LO - 3 <= x[2] <= HI + 3]
+    c = [x for x in c if 35 <= x[2] <= 60]
     return None if not c else min(c)[1:]
 
 
@@ -71,6 +71,8 @@ def sim(day, ch, var):
             if nadj >= cap and kind != "stop": continue
             closed.append((lg.sell, buy)); other = "PE" if side == "CE" else "CE"; nadj += 1
             if kind == "stop": legs[side] = None; continue
+            if kind == "exitall":
+                ol = legs[other]; ob = ch[other][ol.k].close.loc[:t].dropna().iloc[-1]; closed.append((ol.sell, ob)); legs[side] = legs[other] = None; break
             if kind == "match":                      # tested leg -> strike priced like the other (decayed) leg
                 tgt = ch[other][legs[other].k].close.loc[:t].dropna().iloc[-1]; p = pick(ch, side, t, tgt)
             elif kind == "fresh": p = pick_band(ch, side, t)
@@ -89,8 +91,8 @@ def sim(day, ch, var):
     for side, lg in legs.items():
         if lg is None: continue
         w = ch[side][lg.k].close.loc[:IDX[0].__class__(15, 0)].dropna(); closed.append((lg.sell, w.iloc[-1]))
-    pnl = sum(pf.short_pnl(s, b, LOT, day, 1.0) for s, b in closed)
-    return pnl, nadj, len(closed)
+    pnl = sum(pf.short_pnl(s, b, LOT, day, 1.0) for s, b in closed); gross = sum((s - b) * LOT for s, b in closed)
+    return pnl, nadj, len(closed), gross
 
 
 VARIANTS = {
@@ -101,6 +103,9 @@ VARIANTS = {
     "fresh: shift tested leg to a new 45-50": dict(kind="fresh", trig=1.5),
     "pull: roll cheap leg up to tested leg's price": dict(kind="pull", trig=1.5),
     "re-centre both legs to 45-50":       dict(kind="recenter", trig=1.5),
+    "exit BOTH legs when one hits 1.5x":  dict(kind="exitall", trig=1.5),
+    "exit BOTH legs when one hits 2x":    dict(kind="exitall", trig=2.0),
+    "match once only (cap 1)":            dict(kind="match", trig=1.5, cap=1),
     "match, trigger 2x":                  dict(kind="match", trig=2.0),
     "match, trigger 1.3x":                dict(kind="match", trig=1.3),
 }
@@ -115,4 +120,4 @@ if __name__ == "__main__":
         for name, v in VARIANTS.items():
             o = sim(r.day, ch, v)
             if o: rows.append((U, r.day, r.dte, name, *o))
-    d = pd.DataFrame(rows, columns=["u", "day", "dte", "var", "pnl", "nadj", "nlegs"]); d.to_pickle(f"results/_dn_{U}.pkl"); print(len(d))
+    d = pd.DataFrame(rows, columns=["u", "day", "dte", "var", "pnl", "nadj", "nlegs", "gross"]); d.to_pickle(f"results/_dn_{U}.pkl"); print(len(d))
