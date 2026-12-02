@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--from-date", default="2026-01-01")
     ap.add_argument("--to-date", default="2026-10-31")
     ap.add_argument("--out", default="data/opt")
+    ap.add_argument("--otm-only", action="store_true", help="only OTM legs: CE above ATM, PE below ATM")
     ap.add_argument("--smoke", action="store_true", help="print contract naming, fetch 2 days only")
     a = ap.parse_args()
     fg.TOKEN = os.environ.get("GROWW_TOKEN", "")
@@ -85,16 +86,16 @@ def main():
         ds = day.isoformat()
         if day.weekday() < 5:
             exp = next((e for e in expiries if e >= day), None)
-            done = ds in meta and all(os.path.exists(f"{a.out}/{U}_1m/{ds}_{leg}.csv") for leg in
-                                      [f"{t}{k:+d}" if k else f"{t}0" for t in ("CE", "PE") for k in a.offsets])
+            legs_needed = [(t, k) for t in ("CE", "PE") for k in a.offsets if not (a.otm_only and ((t == "CE" and k < 0) or (t == "PE" and k > 0)))]
+            done = ds in meta and all(os.path.exists(f"{a.out}/{U}_1m/{ds}_{(t + format(k, '+d')) if k else t + '0'}.csv") for t, k in legs_needed)
             if exp and not done:
                 idx = day_candles(X, "CASH", f"{X}-{U}", ds)
                 if idx:  # holidays return nothing
                     spot = idx[0][1]
                     atm = int(round(spot / a.strike_step) * a.strike_step)
                     ch = chain(exp)
-                    for t in ("CE", "PE"):
-                        for k in a.offsets:
+                    for t, k in legs_needed:
+                        if True:
                             strike = atm + k * a.strike_step
                             # the contracts endpoint omits some listed strikes; the constructed symbol still returns candles
                             sym = ch.get((strike, t)) or f"{X}-{U}-{exp.strftime('%d%b%y')}-{strike}-{t}"
