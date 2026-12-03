@@ -333,7 +333,7 @@ def check(cfg, api):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--config", default="risk/config.json"); ap.add_argument("--live", action="store_true"); ap.add_argument("--check", action="store_true"); ap.add_argument("--selftest", action="store_true")
+    ap = argparse.ArgumentParser(); ap.add_argument("--config", default="risk/config.json"); ap.add_argument("--live", action="store_true"); ap.add_argument("--yes", action="store_true", help="skip the LIVE confirmation prompt (for a service)"); ap.add_argument("--check", action="store_true"); ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--preflight", action="store_true", help="exit 0 only if the token can be created and the account is readable (run from cron before 09:15 and alert on failure)")
     ap.add_argument("--seed-month", type=float, help="set this month's P&L so far (negative = loss) before today, e.g. --seed-month -12000")
     a = ap.parse_args()
@@ -349,7 +349,7 @@ def main():
         except RuntimeError as e:
             Guard(cfg, api).alert(f"PREFLIGHT FAILED - the risk guard is NOT protecting your account today: {e}", "CRIT"); sys.exit(1)
     if a.check: return check(cfg, api)
-    if a.live and input("LIVE mode places real cancel/square-off orders on your Groww account. Type YES to continue: ").strip() != "YES": sys.exit("aborted")
+    if a.live and not a.yes and input("LIVE mode places real cancel/square-off orders on your Groww account. Type YES to continue: ").strip() != "YES": sys.exit("aborted")
     Guard(cfg, api, live=a.live).run()
 
 

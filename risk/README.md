@@ -35,11 +35,11 @@ Run `--check` once while holding a small open position and confirm the open quan
 [Service]
 WorkingDirectory=/path/to/repo
 Environment=GROWW_KEY=... GROWW_SECRET=... TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=...
-ExecStart=/usr/bin/python3 risk/groww_risk_guard.py --live
+ExecStart=/usr/bin/python3 risk/groww_risk_guard.py --live --yes
 Restart=always
 RestartSec=5
 ```
-  (`--live` asks for YES on a terminal; for a service add `Environment=` input via `printf 'YES\n' |` in ExecStart or run it in tmux.)
+  (`--yes` skips the typed confirmation; use it only in the service file.)
 * Status for monitoring: `risk/state/status.json` (updated every cycle), log in `risk/state/guard.log`, daily results in `risk/state/ledger.csv`.
 
 ## Limits you should know
