@@ -48,3 +48,14 @@ RestartSec=5
 * Smart orders / GTT are not cancelled by the API calls used here; do not leave them running. Carried-over (overnight) positions are flattened on a trip but their P&L is not counted in the day total.
 * Loss uses last traded prices; charges are estimated. The guard flattens the whole FNO and CASH intraday book, including manual trades.
 * The positions endpoint's field meanings (credit / debit, quantity) were taken from the docs; the guard derives positions from the fills instead and cross-checks nothing live, which is why `--check` against a real open position is required once.
+
+## The bell: config is frozen from 09:15
+
+- **Before 09:15** the guard tracks `config.json`; every change is written to a signed commit file `state/commit_<day>.json`. Edit freely.
+- **At 09:15** the commit is frozen and an alert fires. After that, editing the config does nothing: the guard logs `Config file was edited after the bell: IGNORED` and keeps today's limits. Limits stay frozen through restarts and deleted state files (the day lock is rebuilt from Groww's order list).
+- **Started late** (after 09:15, no commit): uses the *previous day's* committed limits, never the config. First-ever run uses the config as found.
+- **Commit tampering** (hand-edited commit file) fails its HMAC seal, is alerted and ignored. Seal key: `RISK_GUARD_SEAL` (else `GROWW_SECRET`); set your own secret that is not on the same login as your trading.
+- **Optional loosening delay**: `"loosen_delay_days": 1` means raising a limit only takes effect after N trading days; tightening is immediate.
+- **Optional OS lock**: `os_lock.sh` (root cron, `chattr +i`) makes the file read-only 09:14-15:40.
+
+Honest limit: this stops in-the-moment edits and restarts, but anyone with shell access can still kill the guard, edit the code or the seal key. For real immutability run the guard as another user / on a server you cannot sudo into.

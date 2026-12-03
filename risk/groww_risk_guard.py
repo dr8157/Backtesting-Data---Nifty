@@ -26,7 +26,7 @@ MODES
 
 Credentials: GROWW_TOKEN (access token) or GROWW_KEY + GROWW_SECRET (the guard mints the token itself). Optional: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID.
 """
-import argparse, csv, datetime as dt, hashlib, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, csv, datetime as dt, hashlib, hmac, json, os, sys, time, urllib.error, urllib.parse, urllib.request
 from zoneinfo import ZoneInfo
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -34,7 +34,8 @@ DEFAULTS = dict(
     capital=1_000_000, daily_limit_inr=None, daily_limit_pct=0.5, monthly_limit_inr=None, monthly_limit_pct=3.0,
     trip_buffer_pct=10.0, warn_pcts=[50, 80], poll_seconds=2.0, locked_poll_seconds=1.0, segments=["FNO", "CASH"],
     market_open="09:15", market_close="15:30", eod_record="15:40", include_charges=True, brokerage_per_order=20.0,
-    use_limit_fallback=True, max_squareoff_rounds=4, state_dir="risk/state", base_url="https://api.groww.in", order_prefix="RG")
+    use_limit_fallback=True, max_squareoff_rounds=4, loosen_delay_days=0, state_dir="risk/state", base_url="https://api.groww.in", order_prefix="RG")
+FROZEN_KEYS = ("daily_cap", "monthly_cap", "trip_buffer_pct", "warn_pcts")   # the limits that freeze at the bell
 OPEN_STATUS = {"NEW", "ACKED", "TRIGGER_PENDING", "APPROVED", "MODIFICATION_REQUESTED", "OPEN", "PENDING"}
 
 
@@ -136,14 +137,14 @@ def compute_pnl(orders, ltp, day, brokerage, include_charges=True):
 
 # ---------------------------------------------------------------------------------------------------------------- the guard
 class Guard:
-    def __init__(self, cfg, api, live=False, now_fn=None, alert_fn=None):
-        self.c, self.api, self.live = cfg, api, live
+    def __init__(self, cfg, api, live=False, now_fn=None, alert_fn=None, cfg_path=None):
+        self.c, self.api, self.live, self.cfg_path = cfg, api, live, cfg_path
         self.now_fn = now_fn or (lambda: dt.datetime.now(IST)); self.alert_fn = alert_fn
         os.makedirs(cfg["state_dir"], exist_ok=True)
         self.state_file = os.path.join(cfg["state_dir"], "state.json" if live else "state.dry.json")
         self.ledger_file = os.path.join(cfg["state_dir"], "ledger.csv"); self.log_file = os.path.join(cfg["state_dir"], "guard.log")
         self.state = json.load(open(self.state_file)) if os.path.exists(self.state_file) else {}
-        self.warned = set(); self.seq = 0; self.fail_since = None; self.last_ltp = {}
+        self.warned = set(); self.seq = 0; self.fail_since = None; self.last_ltp = {}; self.tamper_alerted = set()
 
     # ---- plumbing
     def log(self, msg, level="INFO"):
@@ -169,6 +170,82 @@ class Guard:
         L = self.ledger(); L[str(day)] = round(pnl, 2)         # `day` may be a date or a 'YYYY-MM-00' seed key
         with open(self.ledger_file, "w", newline="") as f:
             w = csv.writer(f); w.writerow(["date", "net_pnl"]); [w.writerow([k, v]) for k, v in sorted(L.items())]
+
+
+    # ---- the bell: limits are committed before 09:15 and frozen after it
+    def seal(self, d):
+        key = (os.environ.get("RISK_GUARD_SEAL") or os.environ.get("GROWW_SECRET") or "risk-guard").encode()
+        return hmac.new(key, json.dumps({k: d[k] for k in sorted(d) if k != "seal"}, sort_keys=True).encode(), hashlib.sha256).hexdigest()
+
+    def commit_path(self, day):
+        return os.path.join(self.c["state_dir"], f"{'' if self.live else 'dry_'}commit_{day}.json")
+
+    def read_commit(self, day):
+        f = self.commit_path(day)
+        if not os.path.exists(f): return None
+        try: d = json.load(open(f))
+        except ValueError: d = None
+        if not d or not hmac.compare_digest(d.get("seal", ""), self.seal(d)):
+            if f not in self.tamper_alerted: self.tamper_alerted.add(f); self.alert(f"Commit file {os.path.basename(f)} was edited or is corrupt - ignoring it and using the previous day's committed limits.", "CRIT")
+            return None
+        return d
+
+    def last_commit_before(self, day):
+        pre = "" if self.live else "dry_"
+        days = sorted(fn[len(pre) + 7:-5] for fn in os.listdir(self.c["state_dir"]) if fn.startswith(pre + "commit_") and fn.endswith(".json") and (self.live or fn.startswith("dry_")) and (self.live is False or not fn.startswith("dry_")))
+        for d in reversed([x for x in days if x < str(day)]):
+            c = self.read_commit(d)
+            if c: return c
+        return None
+
+    def config_wants(self):
+        c = load_config(self.cfg_path) if self.cfg_path else self.c
+        return {k: c[k] for k in FROZEN_KEYS}
+
+    def effective_pre_bell(self, day):
+        """what the config asks for, with loosening optionally delayed `loosen_delay_days` trading days; tightening is immediate."""
+        want, prev = self.config_wants(), self.last_commit_before(day)
+        if not prev: return want
+        eff = {k: prev[k] for k in FROZEN_KEYS}; pend = self.state.setdefault("pending", {}); delay = int(self.c.get("loosen_delay_days", 0))
+        for k in ("daily_cap", "monthly_cap", "trip_buffer_pct", "warn_pcts"):
+            if k == "warn_pcts": eff[k] = want[k]; continue
+            looser = want[k] > prev[k] if k != "trip_buffer_pct" else want[k] < prev[k]
+            if not looser: eff[k] = want[k]; pend.pop(k, None); continue
+            if delay <= 0: eff[k] = want[k]; continue
+            p = pend.get(k)
+            if not p or p["value"] != want[k]: pend[k] = p = dict(value=want[k], first_seen=str(day))
+            waited = sum(1 for i in range((day - dt.date.fromisoformat(p["first_seen"])).days) if (dt.date.fromisoformat(p["first_seen"]) + dt.timedelta(days=i + 1)).weekday() < 5)
+            if waited >= delay: eff[k] = want[k]
+            elif f"pend_{k}_{day}" not in self.tamper_alerted:
+                self.tamper_alerted.add(f"pend_{k}_{day}"); self.log(f"{k} raised to {want[k]} in the config: takes effect after {delay} trading day(s) (first seen {p['first_seen']}); today stays {prev[k]}", "WARN")
+        return eff
+
+    def write_commit(self, day, vals, frozen, note=""):
+        d = dict(day=str(day), frozen=frozen, note=note, committed_at=f"{self.now_fn():%H:%M:%S}", config_sha=self.config_sha(), **{k: vals[k] for k in FROZEN_KEYS}); d["seal"] = self.seal(d)
+        json.dump(d, open(self.commit_path(day), "w"), indent=1); return d
+
+    def config_sha(self):
+        return hashlib.sha256(open(self.cfg_path, "rb").read()).hexdigest()[:16] if self.cfg_path and os.path.exists(self.cfg_path) else "none"
+
+    def apply(self, vals): self.c.update({k: vals[k] for k in FROZEN_KEYS})
+
+    def ensure_commit(self, now):
+        day = now.date()
+        if now.weekday() >= 5: return
+        o = [int(x) for x in self.c["market_open"].split(":")]; pre_bell = now.time() < dt.time(o[0], o[1]); com = self.read_commit(day)
+        if pre_bell:
+            eff = self.effective_pre_bell(day)
+            if not com or any(com[k] != eff[k] for k in FROZEN_KEYS): com = self.write_commit(day, eff, False, "pre-bell"); self.log(f"limits for {day} (editable until {self.c['market_open']}): daily Rs{eff['daily_cap']:,.0f}, monthly Rs{eff['monthly_cap']:,.0f}, buffer {eff['trip_buffer_pct']}%"); self.save()
+        else:
+            if not com:                                                               # started after the bell with no valid commit: never trust the config file
+                prev = self.last_commit_before(day); vals = {k: prev[k] for k in FROZEN_KEYS} if prev else self.config_wants()
+                com = self.write_commit(day, vals, True, "late start: previous day's limits" if prev else "first run: config at start")
+                self.alert(f"Started after the bell with no commit for today: using {'the previous committed limits' if prev else 'the config as found (first run)'} - Rs{vals['daily_cap']:,.0f} daily, Rs{vals['monthly_cap']:,.0f} monthly. Config edits are ignored today.", "WARN")
+            elif not com.get("frozen"):
+                com = self.write_commit(day, com, True, com.get("note", "") + " | frozen at the bell"); self.alert(f"BELL {self.c['market_open']}: limits frozen for the day - daily Rs{com['daily_cap']:,.0f}, monthly Rs{com['monthly_cap']:,.0f}. Editing the config will not change them until tomorrow's pre-market.", "INFO")
+            if self.config_sha() != com["config_sha"] and f"cfg_{day}" not in self.tamper_alerted:
+                self.tamper_alerted.add(f"cfg_{day}"); self.alert(f"Config file was edited after the bell: IGNORED. Today's limits stay daily Rs{com['daily_cap']:,.0f}, monthly Rs{com['monthly_cap']:,.0f}.", "WARN")
+        self.apply(com)
 
     # ---- limits
     def limits(self, day):
@@ -268,7 +345,7 @@ class Guard:
 
     # ---- one monitoring cycle
     def cycle(self):
-        now = self.now_fn(); day = now.date(); self.roll_state(day)
+        now = self.now_fn(); day = now.date(); self.roll_state(day); self.ensure_commit(now)
         try: orders, positions, ltp = self.snapshot(day); self.fail_since = None
         except RuntimeError as e:
             self.fail_since = self.fail_since or now; self.log(f"cannot read account: {e}", "ERROR")
@@ -317,7 +394,7 @@ class Guard:
                 except Exception as e: self.log(f"cycle error: {e!r}", "ERROR")
                 time.sleep(self.c["locked_poll_seconds"] if self.state.get("day_locked") else self.c["poll_seconds"])
             else:
-                self.eod(now); time.sleep(20)
+                self.ensure_commit(now); self.eod(now); time.sleep(20)
 
 
 # ---------------------------------------------------------------------------------------------------------------- read-only report
@@ -347,10 +424,10 @@ def main():
     if a.preflight:
         try: api.mint(); api.positions("FNO"); print("PREFLIGHT OK: token created, account readable"); return
         except RuntimeError as e:
-            Guard(cfg, api).alert(f"PREFLIGHT FAILED - the risk guard is NOT protecting your account today: {e}", "CRIT"); sys.exit(1)
+            Guard(cfg, api, cfg_path=a.config).alert(f"PREFLIGHT FAILED - the risk guard is NOT protecting your account today: {e}", "CRIT"); sys.exit(1)
     if a.check: return check(cfg, api)
     if a.live and not a.yes and input("LIVE mode places real cancel/square-off orders on your Groww account. Type YES to continue: ").strip() != "YES": sys.exit("aborted")
-    Guard(cfg, api, live=a.live).run()
+    Guard(cfg, api, live=a.live, cfg_path=a.config).run()
 
 
 if __name__ == "__main__":

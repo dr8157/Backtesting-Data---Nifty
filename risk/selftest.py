@@ -107,10 +107,74 @@ def s_quiet():
     srv.shutdown(); shutil.rmtree(d)
 
 
+def bell_setup(now, cfg_extra=None, prev_days=()):
+    """guard with a real config file, so edits to it can be tested"""
+    ex = m.Exchange(); ex.ltp[KEY] = 100.0; srv = m.serve(ex); d = tempfile.mkdtemp(prefix="rg_")
+    cp = os.path.join(d, "config.json"); base = dict(daily_limit_inr=5000.0, monthly_limit_inr=30000.0, segments=["FNO"], state_dir=d, base_url=f"http://127.0.0.1:{srv.server_address[1]}"); base.update(cfg_extra or {})
+    json_dump(cp, base); clock = {"t": now}; alerts = []
+
+    def mk():
+        cfg = g.load_config(cp); api = g.Groww(cfg["base_url"], key="k", secret="s")
+        return g.Guard(cfg, api, live=True, now_fn=lambda: clock["t"], alert_fn=lambda msg: alerts.append(msg), cfg_path=cp)
+    return ex, mk, cp, clock, alerts, srv, d
+
+
+def json_dump(p, o):
+    import json; json.dump(o, open(p, "w"))
+
+
+def edit(cp, **kw):
+    import json; c = json.load(open(cp)); c.update(kw); json.dump(c, open(cp, "w"))
+
+
+def s_bell():
+    print("Scenario 7: config editable until 09:15, then frozen; raising the limit after hitting it does nothing")
+    T = lambda h, mi: dt.datetime(2026, 12, 3, h, mi, tzinfo=IST)
+    ex, mk, cp, clk, al, srv, d = bell_setup(T(9, 0)); G = mk(); G.cycle()
+    check("pre-bell commit written at 5,000", G.c["daily_cap"] == 5000)
+    edit(cp, daily_limit_inr=8000.0); clk["t"] = T(9, 10); G = mk(); G.cycle()
+    check("pre-bell edit to 8,000 accepted", G.c["daily_cap"] == 8000, str(G.c["daily_cap"]))
+    edit(cp, daily_limit_inr=5000.0); clk["t"] = T(9, 14); G = mk(); G.cycle()
+    check("pre-bell edit back to 5,000 accepted", G.c["daily_cap"] == 5000)
+    clk["t"] = T(9, 15); G.cycle()
+    check("bell alert sent", any("BELL" in a for a in al), str(al))
+    ex.place(order("SELL", 130)); ex.place(order("BUY", 130, "SL_M", trig=140))
+    edit(cp, daily_limit_inr=15000.0); clk["t"] = T(10, 0); ex.ltp[KEY] = 100.0; G.cycle()
+    check("edit after the bell ignored (still 5,000)", G.c["daily_cap"] == 5000 and any("IGNORED" in a for a in al), str(al))
+    ex.ltp[KEY] = 136.0; G.cycle()
+    check("trips at the 5,000 level despite 15,000 in the config", G.state.get("day_locked") is True and ex.net(SYM) == 0)
+    # restart evasion: edit config, delete the state files, restart
+    for f in os.listdir(d):
+        if f.startswith("state") or f.startswith("dry_state"): os.remove(os.path.join(d, f))
+    clk["t"] = T(10, 30); G = mk(); G.cycle()
+    check("restart + deleted state: still frozen at 5,000", G.c["daily_cap"] == 5000)
+    check("restart re-locks from broker data", G.state.get("day_locked") is True, str(G.state))
+    ex.place(order("SELL", 65)); G.cycle()
+    check("new entry squared off after restart", ex.net(SYM) == 0, f"net={ex.net(SYM)}")
+    srv.shutdown(); shutil.rmtree(d)
+
+    print("Scenario 8: late start, commit tampering, loosening delay")
+    ex, mk, cp, clk, al, srv, d = bell_setup(T(9, 0)); G = mk(); G.cycle(); clk["t"] = T(9, 16); G.cycle()
+    nxt = lambda h, mi: dt.datetime(2026, 12, 4, h, mi, tzinfo=IST)
+    edit(cp, daily_limit_inr=20000.0); clk["t"] = nxt(11, 0); G = mk(); G.cycle()
+    check("late start next day uses yesterday's 5,000, not the config's 20,000", G.c["daily_cap"] == 5000 and any("Started after the bell" in a for a in al), str(al))
+    cf = G.commit_path(dt.date(2026, 12, 4)); import json; c = json.load(open(cf)); c["daily_cap"] = 99999; json.dump(c, open(cf, "w"))
+    al.clear(); G = mk(); G.cycle()
+    check("tampered commit detected and ignored", any("edited or is corrupt" in a for a in al) and G.c["daily_cap"] == 5000, str(al))
+    srv.shutdown(); shutil.rmtree(d)
+
+    ex, mk, cp, clk, al, srv, d = bell_setup(T(9, 0), dict(loosen_delay_days=1)); G = mk(); G.cycle(); clk["t"] = T(9, 16); G.cycle()
+    edit(cp, daily_limit_inr=8000.0); clk["t"] = nxt(8, 0); G = mk(); G.cycle()
+    check("loosening delayed: next morning still 5,000", G.c["daily_cap"] == 5000, str(G.c["daily_cap"]))
+    edit(cp, daily_limit_inr=3000.0); G = mk(); G.cycle()
+    check("tightening applies immediately", G.c["daily_cap"] == 3000, str(G.c["daily_cap"]))
+    srv.shutdown(); shutil.rmtree(d)
+
+
 def main():
     real_sleep = g.time.sleep; g.time.sleep = lambda s: None
     try:
-        for f in (s_daily, s_monthly, s_dry, s_token, s_fallback, s_quiet): f()
+        for f in (s_daily, s_monthly, s_dry, s_token, s_fallback, s_quiet, s_bell): f()
     finally: g.time.sleep = real_sleep
     print("\nALL PASSED" if not FAILS else f"\nFAILED: {FAILS}"); return 1 if FAILS else 0
 
