@@ -2,3 +2,5 @@
 *.token
 __pycache__/
 cache/
+risk/config.json
+risk/state/
