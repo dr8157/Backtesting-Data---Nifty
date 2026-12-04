@@ -1,0 +1,13 @@
+[Unit]
+Description=Groww order-flow recorder (read-only quotes)
+After=network-online.target risk-guard.service
+Wants=network-online.target
+[Service]
+User=riskguard
+WorkingDirectory=/opt/risk-recorder
+ExecStart=/usr/bin/python3 -I /opt/risk-recorder/groww_flow_recorder.py --out /opt/risk-recorder/data/flow --token-file /opt/risk-guard/state/token.live.json
+Restart=always
+RestartSec=10
+Nice=10
+[Install]
+WantedBy=multi-user.target
